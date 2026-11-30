@@ -3,6 +3,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <fcntl.h>
 
 /*Tässä ohjelmassa on hyödynetty seuraavia lähteitä: https://www.geeksforgeeks.org/c/making-linux-shell-c/*/
 /*https://www.geeksforgeeks.org/c/difference-fork-exec/, https://www.geeksforgeeks.org/c/fork-system-call/*/
@@ -56,6 +57,47 @@ int main(int argc, char *argv[])
         {
             break;
         }
+        /*Uudelleen ohjaus '>' ennen pilkkomista*/
+        char *redirect_file = NULL;
+        int has_redirection = 0;
+        char *greater_pos = strchr(line, '>');
+
+        if (greater_pos != NULL)
+        {
+            has_redirection = 1;
+
+            /*Jos monta '>', virhe*/
+            if (strchr(greater_pos + 1, '>') != NULL)
+            {
+                print_error();
+                continue;
+            }
+
+            /*Pilkotaan rivi niin, että '>' vasen puoli komento ja oikea tiedosto*/
+            *greater_pos = '\0';
+            char *righ_side = greater_pos + 1;
+
+            /*Pilkotaan oikea puoli*/
+            char *right_cursor = righ_side;
+            char *right_token;
+            char *right_args[128];
+            int right_count = 0;
+
+            while ((right_token = strsep(&right_cursor, " \t\n\r")) != NULL)
+            {
+                if (*right_token != '\0')
+                {
+                    right_args[right_count++] = right_token;
+                }
+            }
+
+            if (right_count != 1)
+            {
+                print_error();
+                continue;
+            }
+            redirect_file = right_args[0];
+        }
 
         /*Pilkotaan rivi */
         char *cursor = line;
@@ -72,9 +114,13 @@ int main(int argc, char *argv[])
         }
         args[arg_count] = NULL;
 
-        /*Jos tyhjä rivi, siirrytään seuraavaan*/
+        /*Jos tyhjä rivi, siirrytään seuraavaan (tai jos pelkkä "> tiedosto" ilman komentoa)*/
         if (arg_count == 0)
         {
+            if (has_redirection)
+            {
+                print_error();
+            }
             continue;
         }
 
@@ -121,6 +167,7 @@ int main(int argc, char *argv[])
             char *working_path = NULL;
 
             /*Käydään polut läpi*/
+            /*Tämä for on toteutettu osittain Claude AI:llä*/
             for (int i = 0; i < path_count; i++)
             {
                 /*Otetaan muistia merkkijonolle: Polku + "/" + argumentti + "\0 "*/
@@ -156,6 +203,20 @@ int main(int argc, char *argv[])
             }
             else if (pid == 0)
             {
+                /*Jos uudelleen ohjaus '>', niin ohjataan stdout ja stderr tiedostoon. Tämä tehty Gemini AI*/
+                if (redirect_file != NULL)
+                {
+                    int fd = open(redirect_file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+                    if (fd < 0)
+                    {
+                        print_error();
+                        exit(1);
+                    }
+                    dup2(fd, STDOUT_FILENO);
+                    dup2(fd, STDERR_FILENO);
+                    close(fd);
+                }
+
                 /*Korvataan execv:llä*/
                 execv(working_path, args);
                 /*Jos execv palautuu, virhe*/
