@@ -2,14 +2,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/wait.h>
 
 /*Tässä ohjelmassa on hyödynetty seuraavia lähteitä: https://www.geeksforgeeks.org/c/making-linux-shell-c/*/
-
+/*https://www.geeksforgeeks.org/c/difference-fork-exec/, https://www.geeksforgeeks.org/c/fork-system-call/*/
 void print_error(void)
 {
     char error_message[30] = "An error has occurred\n";
     write(STDERR_FILENO, error_message, strlen(error_message));
 }
+
 int main(int argc, char *argv[])
 {
     FILE *input_stream = stdin;
@@ -31,6 +33,11 @@ int main(int argc, char *argv[])
         }
         is_active = 0; /*Batch mode*/
     }
+
+    /* Alustetaan polut, oletus /bin */
+    char *paths[128];
+    int path_count = 1;
+    paths[0] = strdup("/bin");
 
     char *line = NULL;
     size_t len = 0;
@@ -87,10 +94,80 @@ int main(int argc, char *argv[])
         /*Tarkisetaan syöte "cd", jos chdir epäonnistuu, virhe.*/
         else if (strcmp(args[0], "cd") == 0)
         {
-            if (chdir(args[1]) != 0)
+            if (chdir(args[1]) != 0 || arg_count != 2)
             {
                 print_error();
             }
         }
+        /*Tarkistetaan syöte "path"*/
+        else if (strcmp(args[0], "path") == 0)
+        {
+            /*Tyhjennetään muisti vanhoista poluista*/
+            for (int i = 0; i < path_count; i++)
+            {
+                free(paths[i]);
+                paths[i] = NULL;
+            }
+            path_count = 0;
+            /*Tallenetaan uusi polku / polut*/
+            for (int i = 1; i < arg_count; i++)
+            {
+                paths[path_count++] = strdup(args[i]);
+            }
+        }
+        /*Ulkoiset komennot, etsitään polusta ja suoritetaan frok + exec*/
+        else
+        {
+            char *working_path = NULL;
+
+            /*Käydään polut läpi*/
+            for (int i = 0; i < path_count; i++)
+            {
+                /*Otetaan muistia merkkijonolle: Polku + "/" + argumentti + "\0 "*/
+                size_t len_merkkijono = strlen(paths[i]) + 1 + strlen(args[0]) + 1;
+                char *malMerk = malloc(len_merkkijono);
+                if (!malMerk)
+                {
+                    continue;
+                }
+                snprintf(malMerk, len_merkkijono, "%s/%s", paths[i], args[0]);
+
+                /*Tarkistetaan löytyykö tiedosto ja onnistuuko suorittaminen*/
+                if (access(malMerk, X_OK) == 0)
+                {
+                    working_path = malMerk;
+                    break;
+                }
+                free(malMerk);
+            }
+
+            /*Jos komentoa ei löydy, virhe*/
+            if (working_path == NULL)
+            {
+                print_error();
+                continue;
+            }
+
+            /*Luodaan child process ja suoritetaan komento*/
+            pid_t pid = fork();
+            if (pid < 0)
+            {
+                print_error();
+            }
+            else if (pid == 0)
+            {
+                /*Korvataan execv:llä*/
+                execv(working_path, args);
+                /*Jos execv palautuu, virhe*/
+                print_error();
+                exit(1);
+            }
+            else
+            {
+                waitpid(pid, NULL, 0);
+            }
+            free(working_path);
+        }
     }
+    exit(0);
 }
